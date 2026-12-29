@@ -2,6 +2,20 @@
 
 Does the age at which a receiver breaks out in college predict NFL production? Does height matter in college but not in the pros?
 
+## Scouting app
+
+A Streamlit app that turns the model into a tool for evaluating a prospect. Enter his birth date, size and best college season to see:
+
+- Projected NFL receiving yards over 3 seasons
+- His chance of reaching 1,500+ yards
+- The drafted receiver his profile is closest to, compared head to head
+- How the 12 most similar players turned out
+- Where he sits among drafted receivers by breakout age
+
+You can also look up any receiver in the dataset.
+
+"Most similar" means closest in breakout age, dominator, height, weight and, if used, draft pick. It does not measure playing style, speed or route running. The 1,500-yard chance comes from a logistic regression that has not been separately validated, so treat it as a rough guide.
+
 ## Key findings
 
 - **Earlier breakouts go with more NFL production.** Receivers who broke out before 19 averaged 1,512 yards in their first 3 seasons, against 537 for those who broke out at 21 or later.
@@ -53,12 +67,31 @@ The breakout age result does not depend on one cutoff:
 
 ## Run it
 
+Install the dependencies:
+
 ```bash
-pip install nflreadpy pandas pyarrow numpy scikit-learn matplotlib requests
-python wr_scouting.py
+pip install nflreadpy pandas pyarrow numpy scikit-learn matplotlib requests streamlit plotly
 ```
 
-The first run downloads several hundred MB of play-by-play data, then caches the season totals. No API key is needed.
+Build the dataset and charts, then start the app:
+
+```bash
+python wr_scouting.py
+streamlit run app.py
+```
+
+The first run downloads about 900 MB of play-by-play data, so it can take a while. No API key is needed. The app reads `wr_dataset.csv`, which the first command creates.
+
+To change the home page photo, add your own image as `hero.jpg` next to `app.py`.
+
+## Project files
+
+| File | Purpose |
+|---|---|
+| `wr_scouting.py` | Builds the dataset, runs the analysis and saves the charts |
+| `app.py` | Scouting app |
+| `.streamlit/config.toml` | App colors and text size |
+| `figures/` | Charts used in this README |
 
 ## Limitations
 
