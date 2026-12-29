@@ -1,37 +1,64 @@
-import os
 import re
+import tempfile
 from pathlib import Path
 
+import matplotlib
 import nflreadpy as nfl
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import requests
 from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.model_selection import LeaveOneGroupOut, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-CACHE = Path("cfb_receiving.parquet")
-TRAIN_CLASSES = range(2010, 2024)  # 3 full NFL seasons through 2025
-COLLEGE_YEARS = range(2006, 2026)
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+CACHE = Path("college_receiving.parquet")
+FIGURES = Path("figures")
+REPO = "https://raw.githubusercontent.com/sportsdataverse/cfbfastR-data/main"
+COLLEGE_FILES = {y: f"pbp/parquet/play_by_play_{y}.parquet" for y in range(2004, 2022)}
+COLLEGE_FILES[2022] = "cfb/pbp/parquet/play_by_play_2022.parquet"
+TRAIN_CLASSES = range(2010, 2024)
 BREAKOUT = 0.20
+SCHOOL_ALIASES = {
+    "southerncalifornia": "usc",
+    "miamifl": "miami",
+    "bostoncol": "bostoncollege",
+    "mississippi": "olemiss",
+    "centralflorida": "ucf",
+    "alabirmingham": "uab",
+    "northcarolinastate": "ncstate",
+    "massachusetts": "umass",
+    "southernmississippi": "southernmiss",
+    "floridaintl": "floridainternational",
+    "sanjosstate": "sanjosestate",
+    "sanjosst": "sanjosestate",
+}
+
+
+def load_season(year, path):
+    keys = ["game_id", "start.pos_team.name", "receiver_player_name", "yds_receiving", "pass_td"]
+    with tempfile.NamedTemporaryFile(suffix=".parquet") as f:
+        r = requests.get(f"{REPO}/{path}", timeout=300)
+        r.raise_for_status()
+        f.write(r.content)
+        f.flush()
+        plays = pq.read_table(f.name, columns=keys).to_pandas()
+    plays = plays.dropna(subset=["receiver_player_name"])
+    plays["pass_td"] = plays["pass_td"].fillna(False).astype(int)
+    df = (plays.groupby(["receiver_player_name", "start.pos_team.name"])[["yds_receiving", "pass_td"]]
+          .sum().reset_index())
+    df.columns = ["player", "team", "YDS", "TD"]
+    return df.assign(season=year)
 
 
 def fetch_college():
     if CACHE.exists():
         return pd.read_parquet(CACHE)
-    headers = {"Authorization": f"Bearer {os.environ['CFBD_API_KEY']}"}
-    frames = []
-    for year in COLLEGE_YEARS:
-        r = requests.get(
-            "https://api.collegefootballdata.com/stats/player/season",
-            params={"year": year, "category": "receiving"},
-            headers=headers,
-            timeout=60,
-        )
-        r.raise_for_status()
-        frames.append(pd.DataFrame(r.json()).assign(season=year))
-    df = pd.concat(frames, ignore_index=True)
+    df = pd.concat([load_season(y, p) for y, p in COLLEGE_FILES.items()], ignore_index=True)
     df.to_parquet(CACHE)
     return df
 
@@ -42,20 +69,15 @@ def clean_name(name):
 
 
 def clean_school(school):
-    return re.sub(r"[^a-z]", "", str(school).replace("St.", "State").lower())
+    key = re.sub(r"[^a-z]", "", str(school).replace("St.", "State").lower())
+    return SCHOOL_ALIASES.get(key, key)
 
 
-def college_seasons(raw):
-    raw = raw.assign(stat=pd.to_numeric(raw["stat"], errors="coerce"))
-    df = raw.pivot_table(
-        index=["season", "playerId", "player", "team"],
-        columns="statType",
-        values="stat",
-        aggfunc="sum",
-    ).reset_index()
+def college_seasons(df):
     totals = df.groupby(["season", "team"])[["YDS", "TD"]].transform("sum")
     df["dominator"] = (df[["YDS", "TD"]] / totals.replace(0, np.nan)).mean(axis=1)
     df["name_key"] = df["player"].map(clean_name)
+    df["school_key"] = df["team"].map(clean_school)
     return df
 
 
@@ -77,19 +99,15 @@ def drafted_receivers():
                "height", "weight", "nfl_yards_3yr"]]
 
 
-def college_profile(row, college):
+def college_profile(row, college, threshold=BREAKOUT):
     c = college[(college["name_key"] == clean_name(row["name"]))
-                & (college["season"] < row["draft_year"])]
-    last = c.groupby("playerId")["season"].max()
-    c = c[c["playerId"].isin(last[last >= row["draft_year"] - 2].index)]
-    if c.empty:
+                & college["season"].between(row["draft_year"] - 6, row["draft_year"] - 1)]
+    final = c[c["school_key"] == clean_school(row["college"])]
+    if final.empty or final["season"].max() < row["draft_year"] - 2:
         return pd.Series(dtype=float)
+    c = pd.concat([final, c[c["season"] < final["season"].min()]])
 
-    same_school = c[c["team"].map(clean_school) == clean_school(row["college"])]
-    pool = same_school if not same_school.empty else c
-    c = c[c["playerId"] == pool.loc[pool["YDS"].idxmax(), "playerId"]]
-
-    broke = c[c["dominator"] >= BREAKOUT]
+    broke = c[c["dominator"] >= threshold]
     birth = pd.to_datetime(row["birth_date"])
     age = np.nan
     if not broke.empty and pd.notna(birth):
@@ -101,11 +119,8 @@ def college_profile(row, college):
     })
 
 
-def build_dataset():
-    college = college_seasons(fetch_college())
-    wr = drafted_receivers()
-    wr = wr.join(wr.apply(college_profile, axis=1, college=college))
-    print(f"Matched to college data: {wr['best_dominator'].notna().mean():.0%} of {len(wr)} receivers")
+def build_dataset(wr, college, threshold=BREAKOUT):
+    wr = wr.join(wr.apply(college_profile, axis=1, college=college, threshold=threshold))
     wr = wr.dropna(subset=["breakout_age", "best_dominator", "height", "weight", "pick"]).copy()
     wr["log_pick"] = np.log(wr["pick"])
     return wr.reset_index(drop=True)
@@ -136,37 +151,84 @@ def evaluate(df, features):
     return 1 - ((y - pred) ** 2).sum() / ((y - y.mean()) ** 2).sum()
 
 
+def bar_chart(ax, table, title, ylabel, fmt):
+    bars = ax.bar(table.index.astype(str), table["mean"], color="#2a78d6", width=0.6)
+    ax.bar_label(bars, labels=[fmt.format(v) for v in table["mean"]], padding=3)
+    ax.set_xticks(range(len(table)), [f"{i}\nn={n}" for i, n in zip(table.index, table["count"])])
+    ax.set_title(title, loc="left")
+    ax.set_ylabel(ylabel)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def save(fig, name):
+    fig.tight_layout()
+    fig.savefig(FIGURES / name, dpi=160)
+    plt.close(fig)
+
+
+def make_figures(df, scores):
+    FIGURES.mkdir(exist_ok=True)
+    age = pd.cut(df["breakout_age"].where(df["broke_out"] == 1), [0, 19, 20, 21, 30],
+                 labels=["Under 19", "19 to 20", "20 to 21", "21+"], right=False)
+    age = age.cat.add_categories("Never").fillna("Never")
+    table = df.groupby(age, observed=False)["nfl_yards_3yr"].agg(["mean", "count"])
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    bar_chart(ax, table, "NFL receiving yards by college breakout age", "Mean yards, first 3 seasons", "{:,.0f}")
+    save(fig, "breakout_age.png")
+
+    height = pd.cut(df["height"], [0, 71, 73, 75, 90], labels=['<5\'11"', '5\'11"-6\'0"', '6\'1"-6\'2"', '6\'3"+'], right=False)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+    for ax, col, title, ylabel, fmt in [
+        (axes[0], "best_dominator", "College: best dominator", "Mean share", "{:.0%}"),
+        (axes[1], "nfl_yards_3yr", "NFL: yards, first 3 seasons", "Mean yards", "{:,.0f}"),
+    ]:
+        bar_chart(ax, df.groupby(height, observed=False)[col].agg(["mean", "count"]), title, ylabel, fmt)
+    save(fig, "height.png")
+
+    fig, ax = plt.subplots(figsize=(8, 3))
+    bars = ax.barh(list(scores)[::-1], list(scores.values())[::-1], color="#2a78d6", height=0.6)
+    ax.bar_label(bars, fmt="%.3f", padding=3)
+    ax.set_title("Out-of-sample R-squared by feature set", loc="left")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.margins(x=0.1)
+    save(fig, "model_comparison.png")
+
+
 def main():
-    wr = build_dataset()
-    train = wr[wr["draft_year"].isin(TRAIN_CLASSES)]
+    college = college_seasons(fetch_college())
+    receivers = drafted_receivers()
+    receivers = receivers[receivers["draft_year"].isin(TRAIN_CLASSES)].reset_index(drop=True)
+    wr = build_dataset(receivers, college)
+    print(f"Analyzed {len(wr)} of {len(receivers)} drafted receivers ({len(wr) / len(receivers):.0%})")
 
     print("\nStandardized effects (an interval containing 0 means no clear effect)")
-    for feature in ["breakout_age", "height"]:
+    broke = wr[wr["broke_out"] == 1]
+    for label_suffix, data, feature in [("", wr, "breakout_age"),
+                                        (" (broke out only)", broke, "breakout_age"),
+                                        ("", wr, "height")]:
         for target, controls in [("best_dominator", ()),
                                  ("nfl_yards_3yr", ()),
                                  ("nfl_yards_3yr", ("log_pick",))]:
-            label = f"{feature} -> {target}" + (" | draft pick" if controls else "")
-            print(f"{label:48} {effect(train, feature, target, controls)}")
+            label = f"{feature}{label_suffix} -> {target}" + (" | pick" if controls else "")
+            print(f"{label:62} {effect(data, feature, target, controls)}")
 
     college_features = ["breakout_age", "broke_out", "best_dominator", "height", "weight"]
     feature_sets = {
-        "draft pick only": ["log_pick"],
-        "college + size": college_features,
-        "pick + college + size": ["log_pick", *college_features],
+        "Draft pick only": ["log_pick"],
+        "College + size": college_features,
+        "Pick + college + size": ["log_pick", *college_features],
     }
+    scores = {label: evaluate(wr, f) for label, f in feature_sets.items()}
     print("\nOut-of-sample R^2 (each draft class held out)")
-    for label, features in feature_sets.items():
-        print(f"{label:24} {evaluate(train, features):.3f}")
+    for label, score in scores.items():
+        print(f"{label:24} {score:.3f}")
 
-    features = feature_sets["pick + college + size"]
-    model = make_model().fit(train[features], train["nfl_yards_3yr"])
-    recent = wr[wr["draft_year"] > TRAIN_CLASSES[-1]].copy()
-    recent["predicted_yards_3yr"] = model.predict(recent[features]).round()
-    print("\nRecent classes, predicted first 3 seasons")
-    print(recent.nlargest(15, "predicted_yards_3yr")
-          [["name", "draft_year", "pick", "breakout_age", "predicted_yards_3yr"]]
-          .round(1).to_string(index=False))
+    print("\nBreakout threshold sensitivity (breakout age -> NFL yards | pick)")
+    for threshold in [0.15, 0.20, 0.30]:
+        d = build_dataset(receivers, college, threshold)
+        print(f"{threshold:.0%}  {effect(d, 'breakout_age', 'nfl_yards_3yr', ('log_pick',))}")
 
+    make_figures(wr, scores)
     wr.to_csv("wr_dataset.csv", index=False)
 
 
