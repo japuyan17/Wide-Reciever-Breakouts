@@ -1,5 +1,6 @@
 import base64
 from datetime import date
+from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -17,27 +18,57 @@ TRAITS = ["breakout_age", "best_dominator", "height", "weight"]
 MODEL_FEATURES = ["breakout_age", "broke_out", "best_dominator", "height", "weight"]
 RATINGS = {"Early breakout": "breakout_age", "Production": "best_dominator",
            "Height": "height", "Weight": "weight"}
-NAVY, RED, GOLD, SKY, WHITE = "#013369", "#D50A0A", "#FFB612", "#8FB8E8", "#FFFFFF"
+AMBER, ORANGE, PINK, BLUE, GRID = "#FFC15E", "#FF7A45", "#E0529C", "#5B8CFF", "rgba(255,255,255,.09)"
+PHOTO_PAGE = ("https://commons.wikimedia.org/wiki/"
+              "File:Lambeau_Field,_Green_Bay,_Wisconsin_(9181850538).jpg")
 PHOTO_URL = ("https://commons.wikimedia.org/wiki/Special:FilePath/"
-             "Lambeau_Field,_Green_Bay,_Wisconsin_(9181850538).jpg?width=2000")
+             "Lambeau_Field,_Green_Bay,_Wisconsin_(9181850538).jpg?width=2400")
 
-CSS = f"""
+CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@500;600&family=Barlow+Condensed:wght@700;800&display=swap');
-html, body, p, label, input, button, li {{ font-family: 'Barlow', sans-serif !important; }}
-h1, h2, h3, [data-testid="stMetricValue"] {{
-    font-family: 'Barlow Condensed', sans-serif !important; text-transform: uppercase; }}
-h2 {{ font-size: 2.4rem !important; border-left: 10px solid {RED}; padding-left: 16px !important; }}
-[data-testid="stWidgetLabel"] p, [data-testid="stMetricLabel"] p {{ font-size: 1.15rem !important; font-weight: 600; }}
-[data-testid="stMetric"] {{ background: #0A2450; border-top: 6px solid {RED}; padding: 18px 22px; }}
-[data-testid="stMetricValue"] {{ font-size: 3.6rem !important; color: {GOLD}; }}
-.stButton button[kind="primary"] {{ width: 100%; padding: 24px; border-radius: 6px; }}
-.stButton button[kind="primary"] p {{ font-size: 1.8rem; font-weight: 600; }}
-.hero {{ min-height: 460px; display: flex; flex-direction: column; justify-content: flex-end;
-    padding: 48px; margin-bottom: 24px; border-bottom: 10px solid {RED};
-    background-size: cover; background-position: center; }}
-.hero h1 {{ font-size: 5.5rem; line-height: 1; margin: 0; color: {WHITE}; }}
-.hero p {{ font-size: 1.6rem; margin: 12px 0 0; color: {WHITE}; }}
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+html, body, p, label, input, button, h1, h2, h3, div[data-baseweb] { font-family: 'Outfit', sans-serif !important; }
+.stApp { background:
+    radial-gradient(circle at 12% 0%, rgba(224,82,156,.28), transparent 38%),
+    radial-gradient(circle at 92% 18%, rgba(91,140,255,.24), transparent 40%),
+    radial-gradient(circle at 55% 100%, rgba(255,122,69,.20), transparent 45%), #07060F; }
+header[data-testid="stHeader"] { background: transparent; }
+[data-testid="stToolbar"] { display: none; }
+.block-container { max-width: 1240px; padding: 32px 32px 48px; }
+[data-testid="stVerticalBlock"], [data-testid="stHorizontalBlock"] { gap: 24px; }
+[class*="st-key-card"] { background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 24px; padding: 24px; }
+[class*="st-key-card"] [data-testid="stVerticalBlock"] { gap: 16px; }
+h1 { font-size: 3rem !important; font-weight: 700 !important; letter-spacing: -.02em; padding: 0 !important; }
+h3 { font-size: 1.4rem !important; font-weight: 600 !important; padding: 0 !important; }
+[data-testid="stWidgetLabel"] p { font-size: 1rem; font-weight: 500; color: #C9C4DC; }
+.stButton button { border-radius: 999px; padding: 8px 24px; }
+.stButton button[kind="primary"] { background: linear-gradient(90deg, #FF7A45, #E0529C); border: 0;
+    padding: 16px 40px; box-shadow: 0 8px 32px rgba(224,82,156,.4); }
+.stButton button[kind="primary"] p { font-size: 1.35rem; font-weight: 600; color: white; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+.tile { border-radius: 24px; padding: 24px; min-height: 184px; display: flex; flex-direction: column;
+    align-items: center; justify-content: space-between; border: 1px solid rgba(255,255,255,.08); }
+.tile span { font-size: 1rem; color: #C9C4DC; }
+.big { font-size: 2.8rem; font-weight: 600; line-height: 112px; }
+.ring { width: 112px; height: 112px; border-radius: 50%; display: grid; place-items: center; }
+.ring b { width: 92px; height: 92px; border-radius: 50%; background: #100E1D; display: grid;
+    place-items: center; font-size: 1.7rem; font-weight: 600; }
+.match { font-size: 4rem; font-weight: 700; line-height: 1.05; letter-spacing: -.03em; }
+.match small { display: block; font-size: 1.2rem; font-weight: 400; color: #C9C4DC; letter-spacing: 0; }
+@media (max-width: 800px) { .tiles { grid-template-columns: repeat(2, 1fr); } .match { font-size: 2.6rem; } }
+</style>
+"""
+
+HOME_CSS = """
+<style>
+.stApp { background: linear-gradient(100deg, rgba(7,6,15,.92) 0%, rgba(7,6,15,.55) 50%, rgba(224,82,156,.22) 100%),
+    url('PHOTO') center / cover fixed, #07060F; }
+.hero { padding-top: 10vh; }
+.hero h1 { font-size: clamp(3.5rem, 8vw, 7.5rem) !important; line-height: .98; max-width: 800px; margin: 0; }
+.hero p { font-size: 1.5rem; font-weight: 300; margin-top: 8px; max-width: 560px; }
+.credit { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; font-size: .65rem; opacity: .7; }
+.credit a { color: inherit; }
 </style>
 """
 
@@ -81,52 +112,63 @@ def percentiles(df, player):
     return values
 
 
+def card(key):
+    return st.container(key=f"card_{key}", height="stretch")
+
+
 def style(fig, height, **layout):
-    fig.update_layout(height=height, paper_bgcolor="#0A2450", plot_bgcolor="#0A2450",
-                      font={"family": "Barlow, sans-serif", "size": 18, "color": WHITE},
-                      margin={"l": 20, "r": 30, "t": 60, "b": 40},
-                      legend={"orientation": "h", "y": 1.02, "yanchor": "bottom"}, **layout)
-    fig.update_xaxes(gridcolor="#2B4773", zeroline=False, automargin=True)
-    fig.update_yaxes(gridcolor="#2B4773", zeroline=False, automargin=True)
+    fig.update_layout(height=height, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font={"family": "Outfit, sans-serif", "size": 15, "color": "#EDEAF7"},
+                      margin={"l": 8, "r": 40, "t": 40, "b": 8},
+                      legend={"orientation": "h", "y": 1.02, "yanchor": "bottom", "x": 0}, **layout)
+    fig.update_xaxes(gridcolor=GRID, zeroline=False, automargin=True)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, automargin=True)
     st.plotly_chart(fig, theme=None, config={"displayModeBar": False})
 
 
 def ratings_chart(df, player, name, comp):
     fig = go.Figure()
-    for label, row, color in [(name, player, GOLD), (comp["name"], comp, SKY)]:
+    for label, row, color in [(name, player, AMBER), (comp["name"], comp, BLUE)]:
         values = percentiles(df, row)
         fig.add_bar(y=list(RATINGS), x=values, name=label, orientation="h", marker_color=color,
                     text=values, textposition="outside", cliponaxis=False)
     fig.update_yaxes(autorange="reversed")
-    fig.update_xaxes(range=[0, 108], title="Percentile among drafted receivers")
-    style(fig, 440, barmode="group")
-
-
-def outcomes_chart(comps, projection):
-    d = comps.sort_values("nfl_yards_3yr")
-    labels = d["name"] + " (" + d["draft_year"].astype(int).astype(str) + ")"
-    colors = np.where(d["nfl_yards_3yr"] >= HIT_YARDS, GOLD, SKY)
-    fig = go.Figure(go.Bar(y=labels, x=d["nfl_yards_3yr"], orientation="h", marker_color=colors,
-                           text=d["nfl_yards_3yr"].map("{:,.0f}".format), textposition="outside",
-                           cliponaxis=False))
-    fig.add_vline(x=projection, line_color=WHITE, line_width=3, line_dash="dash",
-                  annotation_text="Projection", annotation_position="top")
-    fig.update_xaxes(title="NFL receiving yards, first 3 seasons")
-    style(fig, 560)
+    fig.update_xaxes(range=[0, 108], title="Percentile")
+    style(fig, 400, barmode="group", bargap=0.35, bargroupgap=0.1, barcornerradius=8)
 
 
 def landscape_chart(df, player, name, projection):
     d = df[df["broke_out"] == 1]
     fig = go.Figure(go.Scatter(x=d["breakout_age"], y=d["nfl_yards_3yr"], mode="markers",
                                name="Drafted receivers", text=d["name"],
-                               marker={"size": 10, "color": SKY, "opacity": 0.6},
+                               marker={"size": 9, "color": BLUE, "opacity": 0.55},
                                hovertemplate="%{text}<br>Age %{x:.1f}<br>%{y:,.0f} yards<extra></extra>"))
-    fig.add_scatter(x=[player["breakout_age"]], y=[projection], mode="markers", name=name,
-                    marker={"size": 26, "color": GOLD, "symbol": "star",
-                            "line": {"color": WHITE, "width": 2}})
+    if player["broke_out"]:
+        fig.add_scatter(x=[player["breakout_age"]], y=[projection], mode="markers", name=name,
+                        marker={"size": 24, "color": AMBER, "symbol": "star",
+                                "line": {"color": "white", "width": 1.5}})
     fig.update_xaxes(title="Breakout age")
     fig.update_yaxes(title="3-year NFL yards")
-    style(fig, 500)
+    style(fig, 400)
+
+
+def outcomes_chart(comps, projection):
+    d = comps.sort_values("nfl_yards_3yr")
+    labels = d["name"] + " (" + d["draft_year"].astype(int).astype(str) + ")"
+    colors = np.where(d["nfl_yards_3yr"] >= HIT_YARDS, PINK, BLUE)
+    fig = go.Figure(go.Bar(y=labels, x=d["nfl_yards_3yr"], orientation="h", marker_color=colors,
+                           text=d["nfl_yards_3yr"].map("{:,.0f}".format), textposition="outside",
+                           cliponaxis=False))
+    fig.add_vline(x=projection, line_color=AMBER, line_width=2, line_dash="dash",
+                  annotation_text="Projection", annotation_position="top")
+    fig.update_xaxes(title="NFL receiving yards, first 3 seasons")
+    style(fig, 520, bargap=0.3, barcornerradius=8)
+
+
+def ring(label, share, color, tint):
+    return (f'<div class="tile" style="background:{tint}"><span>{label}</span>'
+            f'<div class="ring" style="background:conic-gradient({color} {share:.0%}, rgba(255,255,255,.1) 0)">'
+            f'<b>{share:.0%}</b></div></div>')
 
 
 def report(df, player, name, use_pick, pool):
@@ -138,50 +180,59 @@ def report(df, player, name, use_pick, pool):
     comps = comparisons(pool, player, use_pick, k=12)
     top = comps.iloc[0]
 
-    st.header(f"{name} is most like {top['name']}")
-    a, b, c = st.columns(3)
-    a.metric("3-year NFL yards", f"{yards:,.0f}")
-    b.metric(f"Chance of {HIT_YARDS:,}+ yards", f"{odds:.0%}")
-    c.metric("Profile match", f"{top['match']:.0f}%")
+    st.html(f'<div class="match"><small>{escape(name)} is most like</small>{escape(top["name"])}</div>')
+    st.html('<div class="tiles">'
+            '<div class="tile" style="background:rgba(255,122,69,.14)"><span>3-year NFL yards</span>'
+            f'<div class="big">{yards:,.0f}</div></div>'
+            + ring(f"Chance of {HIT_YARDS:,}+ yards", odds, PINK, "rgba(224,82,156,.14)")
+            + ring("Profile match", top["match"] / 100, BLUE, "rgba(91,140,255,.14)")
+            + ring("Dominator rating", player["best_dominator"], AMBER, "rgba(255,193,94,.12)")
+            + "</div>")
     st.write(f"The average drafted receiver has a {base:.0%} chance of reaching {HIT_YARDS:,} yards. "
              f"This model explains about {max(r2, 0):.0%} of the differences between players, "
              "so use it alongside film study.")
 
-    st.header("Head to head")
-    ratings_chart(df, player, name, top)
-
-    st.header("How similar players turned out")
-    hits = int((comps["nfl_yards_3yr"] >= HIT_YARDS).sum())
-    st.write(f"{hits} of the {len(comps)} closest matches reached {HIT_YARDS:,} yards (shown in gold).")
-    outcomes_chart(comps, yards)
-
-    if player["broke_out"]:
-        st.header("Where he fits")
+    left, right = st.columns(2, gap="medium")
+    with left, card("ratings"):
+        st.subheader("Head to head")
+        ratings_chart(df, player, name, top)
+    with right, card("landscape"):
+        st.subheader("Breakout age and NFL yards")
         landscape_chart(df, player, name, yards)
+
+    with card("outcomes"):
+        hits = int((comps["nfl_yards_3yr"] >= HIT_YARDS).sum())
+        st.subheader(f"{hits} of the {len(comps)} closest matches reached {HIT_YARDS:,} yards")
+        outcomes_chart(comps, yards)
 
 
 def prospect_form():
-    a, b, c = st.columns(3, gap="large")
-    with a:
-        name = st.text_input("Prospect name", "My Prospect")
+    a, b, c = st.columns(3, gap="medium")
+    with a, card("player"):
+        st.subheader("Player")
+        name = st.text_input("Name", "My Prospect")
         birth = st.date_input("Birth date", date(2005, 1, 1), min_value=date(1990, 1, 1))
-        feet = st.number_input("Height (feet)", 5, 6, 6)
-        inches = st.number_input("Height (inches)", 0, 11, 1)
+        left, right = st.columns(2)
+        feet = left.number_input("Feet", 5, 6, 6)
+        inches = right.number_input("Inches", 0, 11, 1)
         weight = st.number_input("Weight (pounds)", 150, 270, 200)
-    with b:
-        yards = st.number_input("Best season receiving yards", 0, 2500, 900)
-        tds = st.number_input("Best season receiving TDs", 0, 30, 8)
-        team_yards = st.number_input("Team passing yards that season", 1, 7000, 3000)
-        team_tds = st.number_input("Team passing TDs that season", 1, 70, 25)
-    with c:
+    with b, card("season"):
+        st.subheader("Best season")
+        yards = st.number_input("Receiving yards", 0, 2500, 900)
+        tds = st.number_input("Receiving TDs", 0, 30, 8)
+        team_yards = st.number_input("Team passing yards", 1, 7000, 3000)
+        team_tds = st.number_input("Team passing TDs", 1, 70, 25)
+    with c, card("breakout"):
+        st.subheader("Breakout")
         dominator = min((yards / team_yards + tds / team_tds) / 2, 1.0)
         broke_out = dominator >= BREAKOUT
         age = 23.0
-        st.write(f"He produced **{dominator:.0%}** of his team's receiving yards and TDs.")
         if broke_out:
-            season = st.number_input("First season at 20% or higher", 2008, 2030, 2025)
+            season = st.number_input("First season at 20%+ dominator", 2008, 2030, 2025)
             age = (date(season, 9, 1) - birth).days / 365.25
             st.write(f"Breakout age: **{age:.1f}**")
+        else:
+            st.write(f"A {dominator:.0%} dominator is below the 20% breakout mark.")
         use_pick = st.toggle("Use draft pick", True)
         pick = st.number_input("Projected pick", 1, 262, 50) if use_pick else 1
 
@@ -202,13 +253,12 @@ def photo():
 
 
 def home():
-    st.html(f"""<div class="hero" style="background-image:
-        linear-gradient(rgba(1,51,105,.15), rgba(1,51,105,.92)), url('{photo()}')">
-        <h1>Find your next WR1</h1>
-        <p>Enter a college receiver and see which NFL player his profile matches.</p></div>""")
+    st.html(HOME_CSS.replace("PHOTO", photo()))
+    st.html('<div class="hero"><h1>Find your next WR1</h1>'
+            "<p>Enter a college receiver and see which NFL player his profile matches.</p></div>")
     st.button("Build a prospect and see his NFL match", type="primary", on_click=go_to, args=("scout",))
     if not Path(__file__).with_name("hero.jpg").exists():
-        st.write("Photo: Lambeau Field, from Wikimedia Commons.")
+        st.html(f'<div class="credit">Photo: Lambeau Field, via <a href="{PHOTO_PAGE}">Wikimedia Commons</a></div>')
 
 
 def scout():
